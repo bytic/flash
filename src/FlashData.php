@@ -2,6 +2,9 @@
 
 namespace Nip\FlashData;
 
+use Nip\Container\Container;
+use Symfony\Component\HttpFoundation\Session\Flash\FlashBagInterface;
+
 /**
  * Nip Framework
  *
@@ -32,12 +35,22 @@ class FlashData
         $this->read();
     }
 
+    /**
+     * Take the data saved by the previous request.
+     *
+     * $_SESSION is always read, because data may be saved there before the Symfony session starts.
+     */
     public function read()
     {
+        $flashBag = $this->flashBag();
+        if ($flashBag !== null) {
+            $this->previous = $flashBag->get($this->sessionKey);
+        }
+
         if (isset($_SESSION[$this->sessionKey])) {
             $data = $_SESSION[$this->sessionKey];
             if (is_array($data)) {
-                $this->previous = $data;
+                $this->previous = $data + $this->previous;
             }
             unset($_SESSION[$this->sessionKey]);
         }
@@ -61,7 +74,51 @@ class FlashData
 
     protected function write()
     {
+        $flashBag = $this->flashBag();
+        if ($flashBag !== null) {
+            $flashBag->set($this->sessionKey, $this->next);
+            unset($_SESSION[$this->sessionKey]);
+            return;
+        }
+
         $_SESSION[$this->sessionKey] = $this->next;
+    }
+
+    /**
+     * The flash bag of the Symfony session started by bytic/session. Without one, $_SESSION is used directly.
+     *
+     * A session that is not started yet is left alone, so that reading flash data never starts one.
+     *
+     * @return FlashBagInterface|null
+     */
+    protected function flashBag()
+    {
+        $container = $this->container();
+        if (!is_object($container) || !$container->has('session')) {
+            return null;
+        }
+
+        $manager = $container->get('session');
+        if (!is_object($manager) || !method_exists($manager, 'isStarted') || !$manager->isStarted()) {
+            return null;
+        }
+
+        $session = method_exists($manager, 'getSession') ? $manager->getSession() : $manager;
+
+        return method_exists($session, 'getFlashBag') ? $session->getFlashBag() : null;
+    }
+
+    /**
+     * @return \Psr\Container\ContainerInterface|null
+     */
+    private function container()
+    {
+        // Not app(), which would keep this container even if the application replaces it later
+        if (class_exists(Container::class)) {
+            return Container::getInstance();
+        }
+
+        return function_exists('app') ? app() : null;
     }
 
     public function remove($var)
